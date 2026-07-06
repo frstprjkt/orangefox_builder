@@ -1,0 +1,83 @@
+name: OrangeFox - Build
+
+# Credits to:
+# https://github.com/TeamWin
+# https://gitlab.com/OrangeFox
+# https://github.com/azwhikaru for Recovery Builder Template
+# And all Contributors in every repositories I used
+
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        required: true
+        type: choice
+        options:
+        - a52q
+        - a72q
+
+jobs:
+  build:
+    name: Build OFR by ${{ github.actor }}
+    runs-on: ubuntu-22.04
+    env:
+      DEVICE: ${{ github.event.inputs.device }}
+      FOX_PATH: ${{ github.workspace }}/OrangeFox/fox_12.1
+    steps:
+    - name: Cleanup workspace
+      uses: rokibhasansagar/slimhub_actions@main
+
+    - name: Setup swap space
+      uses: pierotofy/set-swap-space@master
+      with:
+        swap-size-gb: 24
+
+    - name: Setup build environment
+      run: |
+        sudo apt-get install -y aria2
+        git clone https://gitlab.com/OrangeFox/misc/scripts.git -b master
+        cd scripts
+        sudo bash setup/android_build_env.sh
+
+    - name: Setup OrangeFox manifest
+      run: |
+        mkdir -p ${GITHUB_WORKSPACE}/OrangeFox
+        cd ${GITHUB_WORKSPACE}/OrangeFox
+        git config --global user.name "${{ github.actor }}"
+        git config --global user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
+        git clone https://gitlab.com/OrangeFox/sync.git -b master
+        cd sync
+        ./orangefox_sync.sh --branch 12.1 --path "$FOX_PATH"
+
+    - name: Checkout device configuration
+      uses: actions/checkout@v7
+      with:
+        repository: minerva-dome/orangefox_device_samsung_acheron
+        ref: fox_12.1
+        fetch-depth: 1
+        token: ${{ secrets.GH_PAT }}
+        path: OrangeFox/fox_12.1/device/samsung/acheron
+
+    - name: Building OrangeFox
+      run: |
+        echo "BUILD_DATE=$(TZ=Asia/Tokyo date +%Y%m%d)" >> "$GITHUB_ENV"
+        echo "COMMIT_ID=$(git -C "$FOX_PATH/device/samsung/acheron" rev-parse HEAD)" >> "$GITHUB_ENV"
+        cd "$FOX_PATH"
+        set +e
+        export FOX_BUILD_DEVICE=$DEVICE
+        source build/envsetup.sh
+        set -e
+        lunch twrp_$DEVICE-eng && mka adbd recoveryimage
+
+    - name: Upload to Release
+      uses: softprops/action-gh-release@v2
+      with:
+        files: |
+          OrangeFox/fox_12.1/out/target/product/${{ env.DEVICE }}/OrangeFox*.img
+          OrangeFox/fox_12.1/out/target/product/${{ env.DEVICE }}/OrangeFox*.zip
+        name: OrangeFox Recovery for ${{ env.DEVICE }} // ${{ env.BUILD_DATE }}
+        tag_name: ${{ env.DEVICE }}-${{ env.BUILD_DATE }}
+        body: |
+          ## OrangeFox Recovery Build - Nightly
+          Build: fox_12.1
+          Commit: ${{ env.COMMIT_ID }}.
